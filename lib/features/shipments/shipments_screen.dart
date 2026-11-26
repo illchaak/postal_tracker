@@ -18,7 +18,8 @@ import 'shipment_form_screen.dart';
 /// Список відправлень (FR5) з пошуком і фільтрами (FR6).
 /// Побудований на CustomScrollView зі сліверами: заголовок і фільтри —
 /// SliverToBoxAdapter, таблиця — SliverList, картки — SliverGrid.
-/// Дані, пошук, фільтри і сортування зберігаються в ShipmentsProvider.
+/// Дані приходять із Cloud Firestore через ShipmentsProvider,
+/// там же зберігаються пошук, фільтри і сортування.
 class ShipmentsScreen extends StatefulWidget {
   const ShipmentsScreen({super.key});
 
@@ -79,14 +80,20 @@ class _ShipmentsScreenState extends State<ShipmentsScreen> {
             else if (shipments.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: _MessageState(
-                  icon: Icons.search_off,
-                  text: provider.hasFilters
-                      ? 'За вибраними умовами посилок не знайдено'
-                      : 'Посилок поки немає. Додайте першу!',
-                  actionLabel: provider.hasFilters ? 'Скинути фільтри' : null,
-                  onAction: () => _clearFilters(provider),
-                ),
+                child: provider.hasFilters
+                    ? _MessageState(
+                        icon: Icons.search_off,
+                        text: 'За вибраними умовами посилок не знайдено',
+                        actionLabel: 'Скинути фільтри',
+                        onAction: () => _clearFilters(provider),
+                      )
+                    // Новий акаунт: у Firestore ще немає посилок.
+                    : _MessageState(
+                        icon: Icons.inventory_2_outlined,
+                        text: 'Посилок поки немає. Додайте першу\nабо завантажте тестові посилки в Firestore.',
+                        actionLabel: provider.isSaving ? 'Додавання…' : 'Додати тестові посилки',
+                        onAction: provider.isSaving ? null : provider.addDemoShipments,
+                      ),
               )
             else if (provider.isGridView)
               SliverPadding(

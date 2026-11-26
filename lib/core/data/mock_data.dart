@@ -2,10 +2,10 @@ import '../../models/shipment.dart';
 import '../../models/shipment_status.dart';
 import '../../models/status_event.dart';
 
-/// Тестові (hardcoded) дані.
-/// Дані користувача беруться з Firebase Authentication, телефон і мова —
-/// з локального сховища, а посилки поки залишаються тестовими
-/// (їх завантажує LocalShipmentRepository; Cloud Firestore — у наступних ЛР).
+/// Довідкові та тестові дані.
+/// З ЛР6 посилки зберігаються в Cloud Firestore; список [shipments]
+/// використовується лише як тестові посилки для нового акаунта
+/// (кнопка «Додати тестові посилки») та в модульних тестах.
 class MockData {
   MockData._();
 

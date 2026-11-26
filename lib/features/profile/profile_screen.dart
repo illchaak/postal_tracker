@@ -165,6 +165,10 @@ class _PersonalDataCardState extends State<_PersonalDataCard> {
   late final TextEditingController _phoneController;
   late String _language;
 
+  /// Чи змінював користувач поля (тоді дані з хмари їх не перезаписують).
+  bool _edited = false;
+  late final ProfileSettingsProvider _settings;
+
   bool _isSaving = false;
   String? _errorMessage;
   String? _successMessage;
@@ -172,15 +176,27 @@ class _PersonalDataCardState extends State<_PersonalDataCard> {
   @override
   void initState() {
     super.initState();
-    // Початкові значення: ім'я — з Firebase, телефон і мова — з локального сховища.
-    final settings = context.read<ProfileSettingsProvider>();
+    // Початкові значення: ім'я — з Firebase Auth, телефон і мова — з кешу/Firestore.
+    _settings = context.read<ProfileSettingsProvider>();
     _nameController = TextEditingController(text: widget.user.fullName);
-    _phoneController = TextEditingController(text: settings.phone);
-    _language = settings.language;
+    _phoneController = TextEditingController(text: _settings.phone);
+    _language = _settings.language;
+    _settings.addListener(_onSettingsChanged);
+  }
+
+  /// Коли прийшли дані з Firestore — показати їх, якщо користувач ще нічого не змінив.
+  void _onSettingsChanged() {
+    if (!mounted || _edited || _settings.isSyncing || _settings.isSaving) return;
+    if (_phoneController.text == _settings.phone && _language == _settings.language) return;
+    setState(() {
+      _phoneController.text = _settings.phone;
+      _language = _settings.language;
+    });
   }
 
   @override
   void dispose() {
+    _settings.removeListener(_onSettingsChanged);
     _nameController.dispose();
     _phoneController.dispose();
     super.dispose();
@@ -204,18 +220,26 @@ class _PersonalDataCardState extends State<_PersonalDataCard> {
     if (_nameController.text.trim() != widget.user.fullName) {
       success = await auth.updateName(_nameController.text);
     }
-    // Телефон і мова — локально на пристрої (SharedPreferences).
-    if (success) {
-      await settings.save(phone: _phoneController.text, language: _language);
+    if (!success) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _errorMessage = auth.errorFor(AuthAction.updateName);
+      });
+      return;
     }
+
+    // Телефон і мова — у Cloud Firestore (+ локальний кеш SharedPreferences).
+    final saved = await settings.save(phone: _phoneController.text, language: _language);
 
     if (!mounted) return;
     setState(() {
       _isSaving = false;
-      if (success) {
+      _edited = false;
+      if (saved) {
         _successMessage = 'Зміни збережено';
       } else {
-        _errorMessage = auth.errorFor(AuthAction.updateName);
+        _errorMessage = settings.errorMessage;
       }
     });
   }
@@ -262,17 +286,22 @@ class _PersonalDataCardState extends State<_PersonalDataCard> {
                     keyboardType: TextInputType.phone,
                     enabled: !_isSaving,
                     validator: Validators.phone,
-                    helperText: 'Зберігається на цьому пристрої',
+                    onChanged: (_) => _edited = true,
+                    helperText: 'Синхронізується з хмарою (Firestore)',
                   ),
                 ),
                 const SizedBox(width: AppSpacing.medium),
                 Expanded(
                   child: AppDropdown<String>(
+                    key: ValueKey(_language),
                     label: 'Мова інтерфейсу',
                     value: _language,
                     items: MockData.languages,
                     itemLabel: (language) => language,
-                    onChanged: (value) => setState(() => _language = value ?? _language),
+                    onChanged: (value) => setState(() {
+                      _language = value ?? _language;
+                      _edited = true;
+                    }),
                   ),
                 ),
               ],

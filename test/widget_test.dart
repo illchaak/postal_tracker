@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:postal_tracker/core/utils/validators.dart';
+import 'package:postal_tracker/core/data/mock_data.dart';
 import 'package:postal_tracker/data/repositories/shipment_repository.dart';
 import 'package:postal_tracker/data/services/settings_storage.dart';
 import 'package:postal_tracker/models/shipment.dart';
@@ -9,6 +10,13 @@ import 'package:postal_tracker/models/shipment_status.dart';
 import 'package:postal_tracker/models/status_event.dart';
 import 'package:postal_tracker/state/shipments_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// Дає потоку (Stream) доставити події підписникам.
+Future<void> flush() async {
+  for (var i = 0; i < 5; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
 
 /// Модульні тести правил валідації та стану списку посилок (ShipmentsProvider).
 void main() {
@@ -56,8 +64,10 @@ void main() {
       // Тестове (порожнє) сховище SharedPreferences у пам'яті.
       SharedPreferences.setMockInitialValues({});
       final storage = await SettingsStorage.create();
-      provider = ShipmentsProvider(LocalShipmentRepository(delay: Duration.zero), storage);
-      await provider.load();
+      // Репозиторій у пам'яті замість Firestore.
+      provider = ShipmentsProvider(InMemoryShipmentRepository(MockData.shipments), storage);
+      provider.bindUser('test-user');
+      await flush(); // дочекатися першої порції даних із потоку
     });
 
     test('завантажує захардкоджені посилки', () {
@@ -86,16 +96,29 @@ void main() {
       );
 
       expect(await provider.add(shipment), isTrue);
-      expect(provider.all.first.id, 'test');
+      await flush();
+      final added = provider.all.first;
+      expect(added.title, 'Тестова посилка');
       expect(provider.isTrackingNumberTaken('20450000000001'), isTrue);
 
       const event = StatusEvent(status: ShipmentStatus.inTransit, dateTime: '10.11.2026, 10:00', location: 'Львів');
-      await provider.updateStatus(provider.byId('test')!, event);
-      expect(provider.byId('test')!.status, ShipmentStatus.inTransit);
-      expect(provider.byId('test')!.history.first.location, 'Львів');
+      await provider.updateStatus(added, event);
+      await flush();
+      expect(provider.byId(added.id)!.status, ShipmentStatus.inTransit);
+      expect(provider.byId(added.id)!.history.first.location, 'Львів');
 
-      await provider.delete('test');
-      expect(provider.byId('test'), isNull);
+      await provider.delete(added.id);
+      await flush();
+      expect(provider.byId(added.id), isNull);
+    });
+
+    test('модель посилки зберігається у Firestore і читається назад', () {
+      final original = MockData.shipments.first;
+      final restored = Shipment.fromMap(original.id, original.toMap());
+      expect(restored.title, original.title);
+      expect(restored.status, original.status);
+      expect(restored.history.length, original.history.length);
+      expect(restored.history.first.location, original.history.first.location);
     });
   });
 }

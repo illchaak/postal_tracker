@@ -8,10 +8,12 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/breadcrumbs.dart';
+import '../../core/widgets/photo_upload_button.dart';
 import '../../core/widgets/status_badge.dart';
 import '../../data/services/analytics_service.dart';
 import '../../models/shipment.dart';
 import '../../models/status_event.dart';
+import '../../models/uploaded_file.dart';
 import '../../state/shipments_provider.dart';
 import 'delete_shipment_dialog.dart';
 import 'shipment_form_screen.dart';
@@ -137,7 +139,7 @@ class ShipmentDetailsScreen extends StatelessWidget {
                 children: [
                   _InfoCard(shipment: shipment),
                   const SizedBox(height: AppSpacing.medium),
-                  const _PhotoCard(),
+                  _PhotoCard(shipment: shipment),
                 ],
               );
               final right = _HistoryCard(shipment: shipment);
@@ -233,41 +235,79 @@ class _InfoRow extends StatelessWidget {
   }
 }
 
+/// Фото посилки з хмарного сховища. Завантаження нового фото одразу
+/// оновлює документ посилки у Firestore (старе фото видаляється).
 class _PhotoCard extends StatelessWidget {
-  const _PhotoCard();
+  const _PhotoCard({required this.shipment});
+
+  final Shipment shipment;
+
+  Future<void> _onUploaded(BuildContext context, UploadedFile file) async {
+    final provider = context.read<ShipmentsProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final success = await provider.update(shipment.copyWith(photoUrl: file.url, photoPath: file.path));
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(success ? 'Фото посилки збережено' : provider.saveError!),
+        behavior: SnackBarBehavior.floating,
+        width: 460,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final photoUrl = shipment.photoUrl;
+
     return AppCard(
       title: 'Фото посилки / чека',
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
-            child: Image.asset('assets/images/parcel.png', width: 120, height: 120, fit: BoxFit.cover),
+            child: photoUrl == null
+                ? Image.asset('assets/images/parcel.png', width: 120, height: 120, fit: BoxFit.cover)
+                : Image.network(
+                    photoUrl,
+                    width: 160,
+                    height: 120,
+                    fit: BoxFit.cover,
+                    // Поки фото завантажується з мережі — індикатор.
+                    loadingBuilder: (context, child, progress) => progress == null
+                        ? child
+                        : const SizedBox(
+                            width: 160,
+                            height: 120,
+                            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                          ),
+                    errorBuilder: (_, _, _) => const SizedBox(
+                      width: 160,
+                      height: 120,
+                      child: Icon(Icons.broken_image_outlined, color: AppColors.textSecondary),
+                    ),
+                  ),
           ),
           const SizedBox(width: AppSpacing.medium),
-          InkWell(
-            onTap: () {
-              // TODO(lab4+): вибір і завантаження фото (FR14).
-            },
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              width: 120,
-              height: 120,
-              decoration: BoxDecoration(
-                color: const Color(0xFFFAFAFC),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFC7C7CC)),
-              ),
-              child: const Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.add, color: AppColors.textSecondary),
-                  SizedBox(height: 6),
-                  Text('Додати фото', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                ],
-              ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  photoUrl == null
+                      ? 'Фото ще не додано. Завантажте фото посилки або чека.'
+                      : 'Фото зберігається у хмарному сховищі Supabase Storage.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: AppSpacing.normal),
+                PhotoUploadScope(
+                  folder: 'shipments',
+                  child: PhotoUploadButton(
+                    label: photoUrl == null ? 'Додати фото' : 'Замінити фото',
+                    onUploaded: (file) => _onUploaded(context, file),
+                  ),
+                ),
+              ],
             ),
           ),
         ],

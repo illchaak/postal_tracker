@@ -1,9 +1,14 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/config/supabase_config.dart';
 import '../core/theme/app_theme.dart';
 import '../data/repositories/auth_repository.dart';
+import '../data/repositories/file_storage_repository.dart';
+import '../data/repositories/profile_repository.dart';
 import '../data/repositories/shipment_repository.dart';
 import '../data/services/analytics_service.dart';
 import '../data/services/settings_storage.dart';
@@ -24,27 +29,40 @@ class PostalTrackerApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        // Залежності (Dependency Injection): сховище та репозиторії.
+        // Залежності (Dependency Injection): локальне сховище та репозиторії.
         Provider<SettingsStorage>.value(value: storage),
-        Provider<ShipmentRepository>(create: (_) => LocalShipmentRepository()),
+        Provider<ShipmentRepository>(
+          create: (_) => FirestoreShipmentRepository(FirebaseFirestore.instance),
+        ),
+        Provider<ProfileRepository>(
+          create: (_) => FirestoreProfileRepository(FirebaseFirestore.instance),
+        ),
+        Provider<FileStorageRepository>(
+          create: (_) => SupabaseStorageRepository(Supabase.instance.client, bucket: SupabaseConfig.bucket),
+        ),
 
         // Стан автентифікації та профілю (Firebase Auth).
         ChangeNotifierProvider<AuthProvider>(
           create: (_) => AuthProvider(AuthRepository.instance),
         ),
 
-        // Локальні налаштування профілю залежать від того, хто увійшов.
+        // Налаштування профілю залежать від того, хто увійшов.
         ChangeNotifierProxyProvider<AuthProvider, ProfileSettingsProvider>(
-          create: (context) => ProfileSettingsProvider(context.read<SettingsStorage>()),
-          update: (_, auth, settings) => settings!..loadFor(auth.user?.uid),
+          create: (context) => ProfileSettingsProvider(
+            context.read<SettingsStorage>(),
+            context.read<ProfileRepository>(),
+          ),
+          update: (_, auth, settings) => settings!..bindUser(auth.user),
         ),
 
-        // Стан списку відправлень.
-        ChangeNotifierProvider<ShipmentsProvider>(
+        // Посилки поточного користувача з Cloud Firestore.
+        ChangeNotifierProxyProvider<AuthProvider, ShipmentsProvider>(
           create: (context) => ShipmentsProvider(
             context.read<ShipmentRepository>(),
             context.read<SettingsStorage>(),
+            files: context.read<FileStorageRepository>(),
           ),
+          update: (_, auth, shipments) => shipments!..bindUser(auth.user?.uid),
         ),
       ],
       child: MaterialApp(

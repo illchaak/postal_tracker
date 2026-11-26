@@ -13,9 +13,11 @@ import '../../core/utils/date_format.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/breadcrumbs.dart';
 import '../../core/widgets/message_banner.dart';
+import '../../core/widgets/photo_upload_button.dart';
 import '../../models/shipment.dart';
 import '../../models/shipment_status.dart';
 import '../../models/status_event.dart';
+import '../../models/uploaded_file.dart';
 import '../../state/auth_provider.dart';
 import '../../state/shipments_provider.dart';
 
@@ -52,6 +54,10 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
   late final TextEditingController _sentDateController;
   late final TextEditingController _expectedDateController;
 
+  /// Фото посилки у хмарному сховищі (посилання і шлях до файлу).
+  String? _photoUrl;
+  String? _photoPath;
+
   /// Порожнє значення замість заглушки «—».
   static String _text(String? value) => (value == null || value == '—') ? '' : value;
 
@@ -80,6 +86,8 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
     _status = shipment?.status ?? ShipmentStatus.created;
     _sentDateController = TextEditingController(text: _text(shipment?.sentDate));
     _expectedDateController = TextEditingController(text: _text(shipment?.expectedDate));
+    _photoUrl = shipment?.photoUrl;
+    _photoPath = shipment?.photoPath;
   }
 
   @override
@@ -118,7 +126,7 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
     final old = widget.shipment;
 
     final shipment = Shipment(
-      id: old?.id ?? provider.newId(),
+      id: old?.id ?? '', // id нової посилки згенерує Firestore
       title: _titleController.text.trim(),
       trackingNumber: _trackingController.text.trim(),
       carrier: _carrier,
@@ -131,6 +139,8 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
       sentDate: _orDash(_sentDateController),
       cost: cost.isEmpty ? '—' : '$cost грн',
       note: note.isEmpty ? null : note,
+      photoUrl: _photoUrl,
+      photoPath: _photoPath,
       history: _buildHistory(old),
     );
 
@@ -302,7 +312,17 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
                     hint: 'Додаткова інформація…',
                     maxLines: 4,
                   ),
-                  const _PhotoDropZone(),
+                  _PhotoField(
+                    photoUrl: _photoUrl,
+                    onUploaded: (file) => setState(() {
+                      _photoUrl = file.url;
+                      _photoPath = file.path;
+                    }),
+                    onRemove: () => setState(() {
+                      _photoUrl = null;
+                      _photoPath = null;
+                    }),
+                  ),
                 ),
                 Text('* — обов’язкові поля', style: Theme.of(context).textTheme.bodySmall),
                 const SizedBox(height: AppSpacing.large),
@@ -384,9 +404,14 @@ class _DirectionSelector extends StatelessWidget {
   }
 }
 
-/// Зона завантаження фото посилки або чека (FR14).
-class _PhotoDropZone extends StatelessWidget {
-  const _PhotoDropZone();
+/// Фото посилки або чека (FR14): завантаження у хмарне сховище
+/// через PhotoUploadProvider і попередній перегляд.
+class _PhotoField extends StatelessWidget {
+  const _PhotoField({required this.photoUrl, required this.onUploaded, required this.onRemove});
+
+  final String? photoUrl;
+  final ValueChanged<UploadedFile> onUploaded;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -395,31 +420,51 @@ class _PhotoDropZone extends StatelessWidget {
       children: [
         Text('Фото посилки або чека', style: Theme.of(context).textTheme.labelMedium),
         const SizedBox(height: 6),
-        InkWell(
-          onTap: () {
-            // TODO(lab4+): відкрити системне вікно вибору файлу.
-          },
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            height: 96,
-            decoration: BoxDecoration(
-              color: const Color(0xFFFAFAFC),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFB9C9E6)),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 96,
+              height: 96,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFAFAFC),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFB9C9E6)),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: photoUrl == null
+                  ? const Icon(Icons.image_outlined, color: AppColors.primary)
+                  : Image.network(
+                      photoUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+                    ),
             ),
-            child: const Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.image_outlined, color: AppColors.primary),
-                SizedBox(height: 6),
-                Text('Перетягніть фото сюди або', style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary)),
-                Text(
-                  'оберіть файл (JPG, PNG до 5 МБ)',
-                  style: TextStyle(fontSize: 12.5, color: AppColors.primary, fontWeight: FontWeight.w500),
-                ),
-              ],
+            const SizedBox(width: AppSpacing.medium),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  PhotoUploadScope(
+                    folder: 'shipments',
+                    child: PhotoUploadButton(
+                      label: photoUrl == null ? 'Завантажити фото' : 'Замінити фото',
+                      onUploaded: onUploaded,
+                    ),
+                  ),
+                  if (photoUrl != null)
+                    TextButton.icon(
+                      onPressed: onRemove,
+                      style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                      icon: const Icon(Icons.delete_outline, size: 16),
+                      label: const Text('Прибрати фото'),
+                    ),
+                  const SizedBox(height: 4),
+                  Text('JPG, PNG до 5 МБ', style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
             ),
-          ),
+          ],
         ),
       ],
     );

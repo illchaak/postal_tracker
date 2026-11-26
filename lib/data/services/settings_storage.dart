@@ -1,8 +1,8 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Локальне сховище налаштувань на пристрої (SharedPreferences, key–value).
-/// Зберігає дані, яких немає у Firebase Authentication:
-/// телефон і мову інтерфейсу в профілі, а також вигляд і сортування списку посилок.
+/// Зберігає вигляд і сортування списку посилок, а також локальну копію (кеш)
+/// телефону та мови профілю — основна копія профілю з ЛР6 у Cloud Firestore.
 /// Налаштування профілю зберігаються окремо для кожного користувача (за uid).
 class SettingsStorage {
   SettingsStorage(this._prefs);

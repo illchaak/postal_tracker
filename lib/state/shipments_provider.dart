@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import '../core/data/mock_data.dart';
+import '../data/repositories/file_storage_repository.dart';
 import '../data/repositories/shipment_repository.dart';
 import '../data/services/settings_storage.dart';
 import '../models/shipment.dart';
@@ -21,9 +25,12 @@ enum ShipmentSort {
 }
 
 /// Модель стану списку відправлень (Provider + ChangeNotifier):
-/// завантаження, пошук, фільтри, сортування, створення, редагування і видалення.
+/// синхронізація з Cloud Firestore, пошук, фільтри, сортування,
+/// створення, редагування і видалення.
+/// Список приходить потоком (snapshots), тому зміни з'являються на всіх
+/// екранах автоматично — навіть якщо їх зроблено на іншому пристрої.
 class ShipmentsProvider extends ChangeNotifier {
-  ShipmentsProvider(this._repository, this._storage) {
+  ShipmentsProvider(this._repository, this._storage, {FileStorageRepository? files}) : _files = files {
     // Вибраний вигляд і сортування зберігаються між запусками застосунку.
     _sort = ShipmentSort.values.asNameMap()[_storage.readSort()] ?? ShipmentSort.expectedDate;
     _isGridView = _storage.readGridView();
@@ -31,6 +38,10 @@ class ShipmentsProvider extends ChangeNotifier {
 
   final ShipmentRepository _repository;
   final SettingsStorage _storage;
+  final FileStorageRepository? _files;
+
+  String? _userId;
+  StreamSubscription<List<Shipment>>? _subscription;
 
   List<Shipment> _shipments = [];
   LoadStatus _status = LoadStatus.initial;
@@ -122,24 +133,50 @@ class ShipmentsProvider extends ChangeNotifier {
     return _shipments.any((s) => s.id != exceptId && s.trackingNumber.toLowerCase() == value);
   }
 
-  // ---------- Завантаження ----------
+  // ---------- Синхронізація з Firestore ----------
 
-  Future<void> load({bool force = false}) async {
-    if (_status == LoadStatus.loading) return;
-    if (!force && _status == LoadStatus.loaded) return;
+  /// Прив'язує список до користувача (викликається з ChangeNotifierProxyProvider,
+  /// коли змінюється AuthProvider). Без notifyListeners — дані прийдуть потоком.
+  void bindUser(String? userId) {
+    if (userId == _userId) return;
+    _userId = userId;
+    _subscription?.cancel();
+    _subscription = null;
+    _shipments = [];
+    _status = LoadStatus.initial;
+    if (userId != null) _subscribe(userId);
+  }
 
+  void _subscribe(String userId) {
     _status = LoadStatus.loading;
     _loadError = null;
-    notifyListeners();
+    _subscription = _repository.watchShipments(userId).listen(
+      (items) {
+        _shipments = items;
+        _status = LoadStatus.loaded;
+        notifyListeners();
+      },
+      onError: (Object _) {
+        _status = LoadStatus.failure;
+        _loadError = 'Не вдалося завантажити посилки. Перевірте інтернет і спробуйте ще раз.';
+        notifyListeners();
+      },
+    );
+  }
 
-    try {
-      _shipments = List.of(await _repository.fetchShipments());
-      _status = LoadStatus.loaded;
-    } catch (_) {
-      _status = LoadStatus.failure;
-      _loadError = 'Не вдалося завантажити посилки. Спробуйте ще раз.';
-    }
+  /// Повторна підписка (кнопка «Спробувати ще раз» / «Оновити статуси»).
+  Future<void> load({bool force = false}) async {
+    final userId = _userId;
+    if (userId == null) return;
+    if (!force && _subscription != null && _status != LoadStatus.failure) return;
+    await _subscription?.cancel();
+    _subscribe(userId);
     notifyListeners();
+  }
+
+  /// Додає тестові посилки з MockData (для нового акаунта з порожнім списком).
+  Future<bool> addDemoShipments() {
+    return _save((userId) => _repository.addShipments(userId, MockData.shipments));
   }
 
   // ---------- Пошук, фільтри, сортування, вигляд ----------
@@ -187,18 +224,17 @@ class ShipmentsProvider extends ChangeNotifier {
   // ---------- Створення, редагування, видалення ----------
 
   Future<bool> add(Shipment shipment) {
-    return _save(() async {
-      final saved = await _repository.addShipment(shipment);
-      _shipments.insert(0, saved);
-    });
+    return _save((userId) => _repository.addShipment(userId, shipment));
   }
 
-  Future<bool> update(Shipment shipment) {
-    return _save(() async {
-      final saved = await _repository.updateShipment(shipment);
-      final index = _shipments.indexWhere((s) => s.id == saved.id);
-      if (index != -1) _shipments[index] = saved;
-    });
+  /// Оновлення посилки. Якщо фото замінили — старий файл видаляється зі сховища.
+  Future<bool> update(Shipment shipment) async {
+    final oldPhotoPath = byId(shipment.id)?.photoPath;
+    final success = await _save((userId) => _repository.updateShipment(userId, shipment));
+    if (success && oldPhotoPath != null && oldPhotoPath != shipment.photoPath) {
+      _deletePhoto(oldPhotoPath);
+    }
+    return success;
   }
 
   /// Новий статус додається на початок історії.
@@ -206,34 +242,43 @@ class ShipmentsProvider extends ChangeNotifier {
     return update(shipment.copyWith(status: event.status, history: [event, ...shipment.history]));
   }
 
-  Future<bool> delete(String id) {
-    return _save(() async {
-      await _repository.deleteShipment(id);
-      _shipments.removeWhere((s) => s.id == id);
-    });
+  Future<bool> delete(String id) async {
+    final photoPath = byId(id)?.photoPath;
+    final success = await _save((userId) => _repository.deleteShipment(userId, id));
+    if (success && photoPath != null) _deletePhoto(photoPath);
+    return success;
+  }
+
+  /// Видалення фото зі сховища; помилка не заважає основній дії.
+  void _deletePhoto(String path) {
+    _files?.delete(path).catchError((Object _) {});
   }
 
   /// Прибирає стару помилку збереження (при відкритті форми чи діалогу).
   void clearSaveError() => _saveError = null;
 
-  /// Унікальний ідентифікатор для нової посилки.
-  String newId() => DateTime.now().microsecondsSinceEpoch.toString();
-
-  Future<bool> _save(Future<void> Function() action) async {
-    if (_isSaving) return false;
+  Future<bool> _save(Future<void> Function(String userId) action) async {
+    final userId = _userId;
+    if (_isSaving || userId == null) return false;
     _isSaving = true;
     _saveError = null;
     notifyListeners();
 
     try {
-      await action();
+      await action(userId);
       return true;
     } catch (_) {
-      _saveError = 'Не вдалося зберегти зміни. Спробуйте ще раз.';
+      _saveError = 'Не вдалося зберегти зміни. Перевірте інтернет і спробуйте ще раз.';
       return false;
     } finally {
       _isSaving = false;
       notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
   }
 }

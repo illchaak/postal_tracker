@@ -15,6 +15,10 @@ enum ShipmentStatus {
   final Color background;
   final Color foreground;
 
+  /// Статус за назвою з Firestore (невідома назва — «Створено»).
+  static ShipmentStatus fromName(String? name) =>
+      ShipmentStatus.values.asNameMap()[name] ?? ShipmentStatus.created;
+
   /// Чи відправлення ще в процесі доставки.
   bool get isActive => this != received && this != returned;
 }

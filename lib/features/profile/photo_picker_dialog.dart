@@ -4,9 +4,11 @@ import '../../core/theme/app_colors.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_text_field.dart';
+import '../../core/widgets/photo_upload_button.dart';
 
-/// Вибір фото профілю (FR14): готові зображення з HTTPS-посиланнями
-/// або власне посилання з попереднім переглядом.
+/// Вибір фото профілю (FR14): готові зображення з HTTPS-посиланнями,
+/// власне посилання з попереднім переглядом або завантаження файлу
+/// з комп'ютера у хмарне сховище (Supabase Storage).
 /// Повертає вибране посилання або null, якщо скасовано.
 class PhotoPickerDialog extends StatefulWidget {
   const PhotoPickerDialog({super.key, this.currentUrl});
@@ -143,6 +145,18 @@ class _PhotoPickerDialogState extends State<PhotoPickerDialog> {
                       ),
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text('Або завантажте власне фото з комп’ютера (JPG, PNG до 5 МБ)', style: textTheme.bodySmall),
+              const SizedBox(height: 8),
+              PhotoUploadScope(
+                folder: 'avatars',
+                child: PhotoUploadButton(
+                  onUploaded: (file) => setState(() {
+                    _previewUrl = file.url;
+                    _selectedUrl = file.url;
+                  }),
                 ),
               ),
               if (_previewUrl != null) ...[
