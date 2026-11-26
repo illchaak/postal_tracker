@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../app/app_routes.dart';
 import '../../core/theme/app_colors.dart';
@@ -8,9 +9,7 @@ import '../../core/widgets/app_logo.dart';
 import '../../core/widgets/app_text_field.dart';
 import '../../core/widgets/auth_layout.dart';
 import '../../core/widgets/message_banner.dart';
-import '../../data/repositories/auth_exception.dart';
-import '../../data/repositories/auth_repository.dart';
-import '../../data/services/analytics_service.dart';
+import '../../state/auth_provider.dart';
 
 /// Екран входу за email і паролем (FR2).
 class LoginScreen extends StatefulWidget {
@@ -25,16 +24,15 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  bool _isLoading = false;
-  String? _errorMessage;
-
   /// Повідомлення після виходу з акаунта («Ви вийшли з акаунта»).
   String? _infoMessage;
 
   @override
   void initState() {
     super.initState();
-    _infoMessage = AuthRepository.instance.takePendingMessage();
+    final auth = context.read<AuthProvider>();
+    _infoMessage = auth.takePendingMessage();
+    auth.clearError();
   }
 
   @override
@@ -45,32 +43,23 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _signIn() async {
-    if (_isLoading) return; // блокування повторного надсилання
+    final auth = context.read<AuthProvider>();
+    if (auth.isBusy) return; // блокування повторного надсилання
     if (!_formKey.currentState!.validate()) return; // локальна валідація
 
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-      _infoMessage = null;
-    });
-
-    try {
-      await AuthRepository.instance.signIn(
-        email: _emailController.text,
-        password: _passwordController.text,
-      );
-      AnalyticsService.instance.logLogin();
-      // Після успішного входу AuthGate сам відкриє головний екран.
-    } on AuthException catch (e) {
-      if (mounted) setState(() => _errorMessage = e.message);
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
+    setState(() => _infoMessage = null);
+    // Стан завантаження і помилка зберігаються в AuthProvider.
+    // Після успішного входу AuthGate сам відкриє головний екран.
+    await auth.signIn(email: _emailController.text, password: _passwordController.text);
   }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    // context.watch — екран перебудовується, коли змінюється AuthProvider.
+    final auth = context.watch<AuthProvider>();
+    final isLoading = auth.isBusyWith(AuthAction.signIn);
+    final errorMessage = auth.errorFor(AuthAction.signIn);
 
     return AuthLayout(
       children: [
@@ -88,8 +77,8 @@ class _LoginScreenState extends State<LoginScreen> {
           MessageBanner(message: _infoMessage!, type: MessageType.info),
           const SizedBox(height: 16),
         ],
-        if (_errorMessage != null) ...[
-          MessageBanner(message: _errorMessage!),
+        if (errorMessage != null) ...[
+          MessageBanner(message: errorMessage),
           const SizedBox(height: 16),
         ],
         Form(
@@ -104,7 +93,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 keyboardType: TextInputType.emailAddress,
                 textInputAction: TextInputAction.next,
                 autofillHints: const [AutofillHints.email],
-                enabled: !_isLoading,
+                enabled: !isLoading,
                 validator: Validators.email,
               ),
               const SizedBox(height: 16),
@@ -115,7 +104,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 isPassword: true,
                 textInputAction: TextInputAction.done,
                 autofillHints: const [AutofillHints.password],
-                enabled: !_isLoading,
+                enabled: !isLoading,
                 validator: Validators.loginPassword,
                 onFieldSubmitted: (_) => _signIn(),
               ),
@@ -125,16 +114,16 @@ class _LoginScreenState extends State<LoginScreen> {
         Align(
           alignment: Alignment.centerRight,
           child: TextButton(
-            onPressed: _isLoading ? null : () => Navigator.pushNamed(context, AppRoutes.resetPassword),
+            onPressed: isLoading ? null : () => Navigator.pushNamed(context, AppRoutes.resetPassword),
             child: const Text('Забули пароль?'),
           ),
         ),
         const SizedBox(height: 4),
         AppButton(
-          label: _isLoading ? 'Вхід…' : 'Увійти',
+          label: isLoading ? 'Вхід…' : 'Увійти',
           expanded: true,
           height: 40,
-          isLoading: _isLoading,
+          isLoading: isLoading,
           onPressed: _signIn,
         ),
         const SizedBox(height: 20),
@@ -145,7 +134,7 @@ class _LoginScreenState extends State<LoginScreen> {
           children: [
             Text('Немає акаунта?', style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary)),
             TextButton(
-              onPressed: _isLoading ? null : () => Navigator.pushNamed(context, AppRoutes.register),
+              onPressed: isLoading ? null : () => Navigator.pushNamed(context, AppRoutes.register),
               child: const Text('Зареєструватися', style: TextStyle(fontWeight: FontWeight.w600)),
             ),
           ],

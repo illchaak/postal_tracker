@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../app/app_routes.dart';
 import '../../core/theme/app_colors.dart';
@@ -8,9 +9,7 @@ import '../../core/widgets/app_logo.dart';
 import '../../core/widgets/app_text_field.dart';
 import '../../core/widgets/auth_layout.dart';
 import '../../core/widgets/message_banner.dart';
-import '../../data/repositories/auth_exception.dart';
-import '../../data/repositories/auth_repository.dart';
-import '../../data/services/analytics_service.dart';
+import '../../state/auth_provider.dart';
 
 /// Екран реєстрації (FR1) з валідацією полів через Form.
 class RegisterScreen extends StatefulWidget {
@@ -28,8 +27,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
 
-  bool _isLoading = false;
-  String? _errorMessage;
+  @override
+  void initState() {
+    super.initState();
+    context.read<AuthProvider>().clearError();
+  }
 
   @override
   void dispose() {
@@ -41,36 +43,32 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _register() async {
-    if (_isLoading) return;
+    final auth = context.read<AuthProvider>();
+    if (auth.isBusy) return; // блокування повторного надсилання
     // Перевіряє всі поля форми; якщо є помилки — показує їх під полями.
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      await AuthRepository.instance.signUp(
-        name: _nameController.text,
-        email: _emailController.text,
-        password: _passwordController.text,
-      );
-      AnalyticsService.instance.logSignUp();
-      // Користувач уже увійшов — повертаємось до AuthGate (головний екран).
-      if (mounted) AppRoutes.backToRoot(context);
-    } on AuthException catch (e) {
-      if (mounted) setState(() => _errorMessage = e.message);
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
+    final success = await auth.signUp(
+      name: _nameController.text,
+      email: _emailController.text,
+      password: _passwordController.text,
+    );
+    // Користувач уже увійшов — повертаємось до AuthGate (головний екран).
+    if (success && mounted) AppRoutes.backToRoot(context);
   }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
-    return AuthLayout(
+    // Consumer<AuthProvider> перебудовує форму, коли змінюється стан запиту:
+    // індикатор на кнопці, заблоковані поля, повідомлення про помилку.
+    return Consumer<AuthProvider>(
+      builder: (context, auth, _) {
+        final isLoading = auth.isBusyWith(AuthAction.signUp);
+        final errorMessage = auth.errorFor(AuthAction.signUp);
+
+        return AuthLayout(
       width: 420,
       children: [
         const Center(child: AppLogo(size: 60)),
@@ -83,8 +81,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
           style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
         ),
         const SizedBox(height: 24),
-        if (_errorMessage != null) ...[
-          MessageBanner(message: _errorMessage!),
+        if (errorMessage != null) ...[
+          MessageBanner(message: errorMessage),
           const SizedBox(height: 16),
         ],
         Form(
@@ -97,7 +95,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 hint: 'Наприклад, Інна Люльчак',
                 controller: _nameController,
                 textInputAction: TextInputAction.next,
-                enabled: !_isLoading,
+                enabled: !isLoading,
                 validator: Validators.name,
               ),
               const SizedBox(height: 14),
@@ -107,7 +105,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 controller: _emailController,
                 keyboardType: TextInputType.emailAddress,
                 textInputAction: TextInputAction.next,
-                enabled: !_isLoading,
+                enabled: !isLoading,
                 validator: Validators.email,
               ),
               const SizedBox(height: 14),
@@ -118,7 +116,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 isPassword: true,
                 textInputAction: TextInputAction.next,
                 helperText: 'Мінімум 8 символів, літери та цифри',
-                enabled: !_isLoading,
+                enabled: !isLoading,
                 validator: Validators.newPassword,
               ),
               const SizedBox(height: 14),
@@ -128,7 +126,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 controller: _confirmController,
                 isPassword: true,
                 textInputAction: TextInputAction.done,
-                enabled: !_isLoading,
+                enabled: !isLoading,
                 validator: Validators.confirmPassword(_passwordController),
                 onFieldSubmitted: (_) => _register(),
               ),
@@ -137,10 +135,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ),
         const SizedBox(height: 24),
         AppButton(
-          label: _isLoading ? 'Створення акаунта…' : 'Зареєструватися',
+          label: isLoading ? 'Створення акаунта…' : 'Зареєструватися',
           expanded: true,
           height: 40,
-          isLoading: _isLoading,
+          isLoading: isLoading,
           onPressed: _register,
         ),
         const SizedBox(height: 20),
@@ -151,12 +149,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
           children: [
             Text('Вже маєте акаунт?', style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary)),
             TextButton(
-              onPressed: _isLoading ? null : () => Navigator.pop(context),
+              onPressed: isLoading ? null : () => Navigator.pop(context),
               child: const Text('Увійти', style: TextStyle(fontWeight: FontWeight.w600)),
             ),
           ],
         ),
       ],
+    );
+      },
     );
   }
 }

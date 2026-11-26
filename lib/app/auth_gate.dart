@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
-import '../data/repositories/auth_repository.dart';
-import '../data/services/analytics_service.dart';
 import '../data/services/crash_reporting_service.dart';
 import '../features/auth/login_screen.dart';
 import '../features/home/home_shell.dart';
-import '../models/user_profile.dart';
+import '../state/auth_provider.dart';
 
-/// Вибирає перший екран залежно від стану входу:
+/// Вибирає перший екран залежно від стану входу (AuthProvider):
 /// є користувач — головний екран, немає — екран входу.
 /// Під час запуску Firebase відновлює попередній сеанс автоматично.
 class AuthGate extends StatelessWidget {
@@ -15,20 +14,20 @@ class AuthGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<UserProfile?>(
-      stream: AuthRepository.instance.authStateChanges(),
-      builder: (context, snapshot) {
-        // Поки Firebase перевіряє збережений сеанс — індикатор завантаження.
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    return Consumer<AuthProvider>(
+      builder: (context, auth, _) {
+        switch (auth.status) {
+          case AuthStatus.unknown:
+            // Поки Firebase перевіряє збережений сеанс — індикатор завантаження.
+            return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          case AuthStatus.unauthenticated:
+            CrashReportingService.instance.setUserId(null);
+            return const LoginScreen();
+          case AuthStatus.authenticated:
+            final uid = auth.user!.uid;
+            CrashReportingService.instance.setUserId(uid);
+            return HomeShell(key: ValueKey(uid));
         }
-
-        final user = snapshot.data;
-        AnalyticsService.instance.setUserId(user?.uid);
-        CrashReportingService.instance.setUserId(user?.uid);
-
-        if (user == null) return const LoginScreen();
-        return HomeShell(key: ValueKey(user.uid));
       },
     );
   }

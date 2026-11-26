@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../app/app_routes.dart';
-import '../../core/data/mock_data.dart';
 import '../../core/widgets/app_sidebar.dart';
 import '../../core/widgets/user_builder.dart';
-import '../../data/repositories/auth_repository.dart';
 import '../../data/services/analytics_service.dart';
+import '../../state/auth_provider.dart';
+import '../../state/shipments_provider.dart';
 import '../profile/profile_screen.dart';
 import '../shipments/shipments_screen.dart';
 import 'dashboard_screen.dart';
@@ -32,14 +33,18 @@ class _HomeShellState extends State<HomeShell> {
     AnalyticsService.instance.logScreen(_screenNames[_selectedIndex]);
     // Після побудови екрана показуємо стан сеансу:
     // успішний вхід/реєстрація або відновлений сеанс.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _showSessionMessage());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _showSessionMessage();
+      // Завантаження списку посилок (стан — у ShipmentsProvider).
+      if (mounted) context.read<ShipmentsProvider>().load();
+    });
   }
 
   void _showSessionMessage() {
     if (!mounted) return;
-    final repository = AuthRepository.instance;
-    final message = repository.takePendingMessage() ??
-        'Сеанс відновлено. Ви увійшли як ${repository.currentProfile?.email ?? ''}';
+    final auth = context.read<AuthProvider>();
+    final message = auth.takePendingMessage() ??
+        'Сеанс відновлено. Ви увійшли як ${auth.user?.email ?? ''}';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message), behavior: SnackBarBehavior.floating, width: 460),
     );
@@ -62,12 +67,16 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    // Кількість посилок для мітки в меню; перебудова лише коли вона змінюється.
+    final shipmentsCount = context.select<ShipmentsProvider, int?>(
+      (provider) => provider.status == LoadStatus.loaded ? provider.all.length : null,
+    );
     final sidebarItems = [
       const SidebarItem(icon: Icons.home_outlined, label: 'Огляд'),
       SidebarItem(
         icon: Icons.inventory_2_outlined,
         label: 'Посилки',
-        badge: '${MockData.shipments.length}',
+        badge: shipmentsCount?.toString(),
       ),
       const SidebarItem(icon: Icons.person_outline, label: 'Профіль'),
     ];

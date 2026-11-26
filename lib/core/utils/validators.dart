@@ -55,6 +55,18 @@ class Validators {
     return null;
   }
 
+  /// Телефон необов'язковий, але якщо введений — щонайменше 10 цифр.
+  static String? phone(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return null;
+    if (!RegExp(r'^[+\d\s()-]+$').hasMatch(text)) {
+      return 'Телефон може містити лише цифри, пробіли та +';
+    }
+    final digits = text.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 10) return 'Номер телефону занадто короткий';
+    return null;
+  }
+
   static String? trackingNumber(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) return 'Введіть номер ТТН';

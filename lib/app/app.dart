@@ -1,32 +1,69 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:provider/provider.dart';
 
 import '../core/theme/app_theme.dart';
+import '../data/repositories/auth_repository.dart';
+import '../data/repositories/shipment_repository.dart';
 import '../data/services/analytics_service.dart';
+import '../data/services/settings_storage.dart';
+import '../state/auth_provider.dart';
+import '../state/profile_settings_provider.dart';
+import '../state/shipments_provider.dart';
 import 'app_routes.dart';
 
 /// Кореневий віджет застосунку «Поштовий трекер».
+/// MultiProvider розміщено над MaterialApp, тож стан доступний на всіх
+/// екранах і в діалогах.
 class PostalTrackerApp extends StatelessWidget {
-  const PostalTrackerApp({super.key});
+  const PostalTrackerApp({super.key, required this.storage});
+
+  final SettingsStorage storage;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Поштовий трекер',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      // Українська мова для системних елементів (календар, підказки).
-      locale: const Locale('uk'),
-      supportedLocales: const [Locale('uk'), Locale('en')],
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
+    return MultiProvider(
+      providers: [
+        // Залежності (Dependency Injection): сховище та репозиторії.
+        Provider<SettingsStorage>.value(value: storage),
+        Provider<ShipmentRepository>(create: (_) => LocalShipmentRepository()),
+
+        // Стан автентифікації та профілю (Firebase Auth).
+        ChangeNotifierProvider<AuthProvider>(
+          create: (_) => AuthProvider(AuthRepository.instance),
+        ),
+
+        // Локальні налаштування профілю залежать від того, хто увійшов.
+        ChangeNotifierProxyProvider<AuthProvider, ProfileSettingsProvider>(
+          create: (context) => ProfileSettingsProvider(context.read<SettingsStorage>()),
+          update: (_, auth, settings) => settings!..loadFor(auth.user?.uid),
+        ),
+
+        // Стан списку відправлень.
+        ChangeNotifierProvider<ShipmentsProvider>(
+          create: (context) => ShipmentsProvider(
+            context.read<ShipmentRepository>(),
+            context.read<SettingsStorage>(),
+          ),
+        ),
       ],
-      // Firebase Analytics: автоматичне відстеження переходів між екранами.
-      navigatorObservers: [AnalyticsService.instance.observer],
-      initialRoute: AppRoutes.root,
-      routes: AppRoutes.routes,
+      child: MaterialApp(
+        title: 'Поштовий трекер',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        // Українська мова для системних елементів (календар, підказки).
+        locale: const Locale('uk'),
+        supportedLocales: const [Locale('uk'), Locale('en')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        // Firebase Analytics: автоматичне відстеження переходів між екранами.
+        navigatorObservers: [AnalyticsService.instance.observer],
+        initialRoute: AppRoutes.root,
+        routes: AppRoutes.routes,
+      ),
     );
   }
 }

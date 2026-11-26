@@ -3,14 +3,11 @@ import '../../models/shipment_status.dart';
 import '../../models/status_event.dart';
 
 /// Тестові (hardcoded) дані.
-/// Дані користувача з ЛР4 беруться з Firebase Authentication,
-/// а посилки поки залишаються тестовими (Cloud Firestore — у наступних ЛР).
+/// Дані користувача беруться з Firebase Authentication, телефон і мова —
+/// з локального сховища, а посилки поки залишаються тестовими
+/// (їх завантажує LocalShipmentRepository; Cloud Firestore — у наступних ЛР).
 class MockData {
   MockData._();
-
-  /// Заглушки полів профілю, яких немає у Firebase Authentication.
-  static const String stubPhone = '+380 67 123 45 67';
-  static const String stubLanguage = 'Українська';
 
   static const List<String> carriers = ['Нова пошта', 'Укрпошта', 'Meest', 'Інший'];
 
@@ -126,13 +123,5 @@ class MockData {
         StatusEvent(status: ShipmentStatus.received, dateTime: '01.10.2026, 11:20', location: 'Львів, відділення 79000'),
       ],
     ),
-  ];
-
-  /// Найближчі очікувані доставки для головного екрана.
-  static const List<({String day, String month, String title, String carrier})>
-      upcoming = [
-    (day: '10', month: 'жовт.', title: 'Навушники Sony WH-1000XM5', carrier: 'Нова пошта'),
-    (day: '11', month: 'жовт.', title: 'Подарунок для мами', carrier: 'Нова пошта'),
-    (day: '14', month: 'жовт.', title: 'Чохол для телефона', carrier: 'Нова пошта'),
   ];
 }

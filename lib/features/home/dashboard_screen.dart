@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
-import '../../core/data/mock_data.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/widgets/app_button.dart';
@@ -9,7 +9,9 @@ import '../../core/widgets/page_header.dart';
 import '../../core/widgets/shipment_tile.dart';
 import '../../core/widgets/stat_card.dart';
 import '../../core/widgets/user_builder.dart';
+import '../../core/utils/date_format.dart';
 import '../../models/shipment_status.dart';
+import '../../state/shipments_provider.dart';
 import '../shipments/shipment_details_screen.dart';
 import '../shipments/shipment_form_screen.dart';
 
@@ -25,15 +27,21 @@ class DashboardScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const shipments = MockData.shipments;
+    // Статистика рахується з даних ShipmentsProvider і оновлюється автоматично
+    // після додавання, редагування чи видалення посилки.
+    return Consumer<ShipmentsProvider>(
+      builder: (context, provider, _) => _buildContent(context, provider),
+    );
+  }
 
-    final activeCount = shipments.where((s) => s.status.isActive).length;
-    final inTransitCount =
-        shipments.where((s) => s.status == ShipmentStatus.inTransit).length;
-    final atBranchCount =
-        shipments.where((s) => s.status == ShipmentStatus.atBranch).length;
-    final receivedCount =
-        shipments.where((s) => s.status == ShipmentStatus.received).length;
+  Widget _buildContent(BuildContext context, ShipmentsProvider provider) {
+    final loading = provider.isLoading;
+    String count(int value) => loading ? '…' : '$value';
+
+    final activeCount = provider.activeCount;
+    final inTransitCount = provider.countByStatus(ShipmentStatus.inTransit);
+    final atBranchCount = provider.countByStatus(ShipmentStatus.atBranch);
+    final receivedCount = provider.countByStatus(ShipmentStatus.received);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(AppSpacing.xLarge),
@@ -44,7 +52,7 @@ class DashboardScreen extends StatelessWidget {
           UserBuilder(
             builder: (context, user) => PageHeader(
               title: 'Вітаємо, ${user.firstName}!',
-              subtitle: 'У вас $activeCount активні відправлення',
+              subtitle: loading ? 'Завантаження посилок…' : 'Активних відправлень: $activeCount',
               action: AppButton(
                 label: 'Нова посилка',
                 icon: Icons.add,
@@ -55,20 +63,20 @@ class DashboardScreen extends StatelessWidget {
           const SizedBox(height: AppSpacing.large),
           Row(
             children: [
-              Expanded(child: StatCard(label: 'Активні', value: '$activeCount', color: AppColors.primary)),
+              Expanded(child: StatCard(label: 'Активні', value: count(activeCount), color: AppColors.primary)),
               const SizedBox(width: AppSpacing.medium),
-              Expanded(child: StatCard(label: 'В дорозі', value: '$inTransitCount', color: const Color(0xFF1A5DB8))),
+              Expanded(child: StatCard(label: 'В дорозі', value: count(inTransitCount), color: const Color(0xFF1A5DB8))),
               const SizedBox(width: AppSpacing.medium),
-              Expanded(child: StatCard(label: 'Чекають у відділенні', value: '$atBranchCount', color: AppColors.warning)),
+              Expanded(child: StatCard(label: 'Чекають у відділенні', value: count(atBranchCount), color: AppColors.warning)),
               const SizedBox(width: AppSpacing.medium),
-              Expanded(child: StatCard(label: 'Отримано', value: '$receivedCount', color: AppColors.success)),
+              Expanded(child: StatCard(label: 'Отримано', value: count(receivedCount), color: AppColors.success)),
             ],
           ),
           const SizedBox(height: AppSpacing.medium),
           LayoutBuilder(
             builder: (context, constraints) {
-              final recent = _buildRecentUpdates(context);
-              final side = _buildSideColumn(context);
+              final recent = _buildRecentUpdates(context, provider);
+              final side = _buildSideColumn(context, provider);
 
               // Широке вікно — дві колонки, вузьке — одна.
               if (constraints.maxWidth >= 820) {
@@ -91,8 +99,10 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  /// Імітація оновлення статусів (без запиту до перевізників).
-  void _showStatusesUpdated(BuildContext context) {
+  /// Повторне завантаження списку (запиту до перевізників поки немає).
+  Future<void> _refreshStatuses(BuildContext context) async {
+    await context.read<ShipmentsProvider>().load(force: true);
+    if (!context.mounted) return;
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -110,8 +120,8 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildRecentUpdates(BuildContext context) {
-    final recent = MockData.shipments.take(5).toList();
+  Widget _buildRecentUpdates(BuildContext context, ShipmentsProvider provider) {
+    final recent = provider.recent;
 
     return AppCard(
       title: 'Останні оновлення',
@@ -121,6 +131,10 @@ class DashboardScreen extends StatelessWidget {
       ),
       child: Column(
         children: [
+          if (provider.isLoading)
+            const Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())
+          else if (recent.isEmpty)
+            const Padding(padding: EdgeInsets.all(24), child: Text('Посилок поки немає')),
           for (var i = 0; i < recent.length; i++) ...[
             ShipmentTile(
               shipment: recent[i],
@@ -133,7 +147,7 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildSideColumn(BuildContext context) {
+  Widget _buildSideColumn(BuildContext context, ShipmentsProvider provider) {
     final textTheme = Theme.of(context).textTheme;
 
     return Column(
@@ -142,7 +156,9 @@ class DashboardScreen extends StatelessWidget {
           title: 'Очікувані доставки',
           child: Column(
             children: [
-              for (final item in MockData.upcoming)
+              if (!provider.isLoading && provider.upcoming.isEmpty)
+                Text('Очікуваних доставок немає', style: textTheme.bodySmall),
+              for (final item in provider.upcoming)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 14),
                   child: Row(
@@ -158,7 +174,7 @@ class DashboardScreen extends StatelessWidget {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Text(
-                              item.day,
+                              '${item.expectedDateTime!.day}',
                               style: const TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w700,
@@ -166,7 +182,7 @@ class DashboardScreen extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              item.month,
+                              DateFormatter.monthShort(item.expectedDateTime!),
                               style: const TextStyle(fontSize: 11, color: AppColors.primary),
                             ),
                           ],
@@ -220,7 +236,7 @@ class DashboardScreen extends StatelessWidget {
                 icon: Icons.refresh,
                 variant: AppButtonVariant.secondary,
                 expanded: true,
-                onPressed: () => _showStatusesUpdated(context),
+                onPressed: provider.isLoading ? null : () => _refreshStatuses(context),
               ),
             ],
           ),

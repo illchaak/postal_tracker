@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../app/app_routes.dart';
 import '../../core/data/mock_data.dart';
@@ -8,14 +9,19 @@ import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_card.dart';
 import '../../core/widgets/app_dropdown.dart';
 import '../../core/widgets/app_text_field.dart';
+import '../../core/utils/date_format.dart';
 import '../../core/utils/validators.dart';
 import '../../core/widgets/breadcrumbs.dart';
-import '../../data/repositories/auth_repository.dart';
+import '../../core/widgets/message_banner.dart';
 import '../../models/shipment.dart';
 import '../../models/shipment_status.dart';
+import '../../models/status_event.dart';
+import '../../state/auth_provider.dart';
+import '../../state/shipments_provider.dart';
 
 /// Форма створення (FR8) або редагування (FR9) відправлення.
 /// Якщо [shipment] переданий — форма заповнена його даними.
+/// Збереження виконується через ShipmentsProvider.
 class ShipmentFormScreen extends StatefulWidget {
   const ShipmentFormScreen({super.key, this.shipment});
 
@@ -36,22 +42,55 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
   late String _carrier;
   late bool _isIncoming;
   late ShipmentStatus _status;
+  late final TextEditingController _titleController;
+  late final TextEditingController _trackingController;
+  late final TextEditingController _senderController;
+  late final TextEditingController _recipientController;
+  late final TextEditingController _destinationController;
+  late final TextEditingController _costController;
+  late final TextEditingController _noteController;
   late final TextEditingController _sentDateController;
   late final TextEditingController _expectedDateController;
+
+  /// Порожнє значення замість заглушки «—».
+  static String _text(String? value) => (value == null || value == '—') ? '' : value;
+
+  /// «—» для порожніх необов'язкових полів.
+  static String _orDash(TextEditingController controller) {
+    final text = controller.text.trim();
+    return text.isEmpty ? '—' : text;
+  }
 
   @override
   void initState() {
     super.initState();
+    context.read<ShipmentsProvider>().clearSaveError();
     final shipment = widget.shipment;
+    _titleController = TextEditingController(text: shipment?.title);
+    _trackingController = TextEditingController(text: shipment?.trackingNumber);
+    _senderController = TextEditingController(text: _text(shipment?.sender));
+    _recipientController = TextEditingController(
+      text: shipment != null ? _text(shipment.recipient) : context.read<AuthProvider>().user?.fullName,
+    );
+    _destinationController = TextEditingController(text: _text(shipment?.destination));
+    _costController = TextEditingController(text: _text(shipment?.cost).replaceAll(' грн', ''));
+    _noteController = TextEditingController(text: shipment?.note);
     _carrier = shipment?.carrier ?? MockData.carriers.first;
     _isIncoming = shipment?.isIncoming ?? true;
     _status = shipment?.status ?? ShipmentStatus.created;
-    _sentDateController = TextEditingController(text: shipment?.sentDate ?? '');
-    _expectedDateController = TextEditingController(text: shipment?.expectedDate ?? '');
+    _sentDateController = TextEditingController(text: _text(shipment?.sentDate));
+    _expectedDateController = TextEditingController(text: _text(shipment?.expectedDate));
   }
 
   @override
   void dispose() {
+    _titleController.dispose();
+    _trackingController.dispose();
+    _senderController.dispose();
+    _recipientController.dispose();
+    _destinationController.dispose();
+    _costController.dispose();
+    _noteController.dispose();
     _sentDateController.dispose();
     _expectedDateController.dispose();
     super.dispose();
@@ -63,26 +102,87 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
       context: context,
       firstDate: DateTime(2024),
       lastDate: DateTime(2030),
-      initialDate: DateTime(2026, 10, 10),
+      initialDate: Shipment.parseDate(controller.text) ?? DateTime.now(),
     );
-    if (date != null) {
-      final day = date.day.toString().padLeft(2, '0');
-      final month = date.month.toString().padLeft(2, '0');
-      controller.text = '$day.$month.${date.year}';
-    }
+    if (date != null) controller.text = DateFormatter.date(date);
   }
 
-  void _save() {
-    // Локальна валідація обов'язкових полів.
+  Future<void> _save() async {
+    final provider = context.read<ShipmentsProvider>();
+    if (provider.isSaving) return;
+    // Локальна валідація полів.
     if (!_formKey.currentState!.validate()) return;
-    // TODO(ЛР5): збереження відправлення в Cloud Firestore.
+
+    final cost = _costController.text.trim();
+    final note = _noteController.text.trim();
+    final old = widget.shipment;
+
+    final shipment = Shipment(
+      id: old?.id ?? provider.newId(),
+      title: _titleController.text.trim(),
+      trackingNumber: _trackingController.text.trim(),
+      carrier: _carrier,
+      isIncoming: _isIncoming,
+      status: _status,
+      expectedDate: _orDash(_expectedDateController),
+      sender: _orDash(_senderController),
+      recipient: _orDash(_recipientController),
+      destination: _orDash(_destinationController),
+      sentDate: _orDash(_sentDateController),
+      cost: cost.isEmpty ? '—' : '$cost грн',
+      note: note.isEmpty ? null : note,
+      history: _buildHistory(old),
+    );
+
+    final success = widget.isEditing ? await provider.update(shipment) : await provider.add(shipment);
+    if (!success || !mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(widget.isEditing ? 'Зміни збережено' : 'Посилку «${shipment.title}» додано'),
+        behavior: SnackBarBehavior.floating,
+        width: 460,
+      ),
+    );
     Navigator.of(context).pop();
+  }
+
+  /// Нова посилка отримує перший запис в історії; якщо під час редагування
+  /// змінено статус — у історію додається новий запис.
+  List<StatusEvent> _buildHistory(Shipment? old) {
+    StatusEvent event(String location) => StatusEvent(
+          status: _status,
+          dateTime: DateFormatter.dateTime(DateTime.now()),
+          location: location,
+        );
+    if (old == null) return [event('Посилку додано до трекера')];
+    if (old.status != _status) return [event('Статус змінено вручну'), ...old.history];
+    return old.history;
+  }
+
+  /// Номер ТТН: формат + перевірка, що такої посилки ще немає.
+  String? _validateTrackingNumber(String? value) {
+    final error = Validators.trackingNumber(value);
+    if (error != null) return error;
+    final taken = context.read<ShipmentsProvider>().isTrackingNumberTaken(
+          value!,
+          exceptId: widget.shipment?.id,
+        );
+    return taken ? 'Посилка з таким номером ТТН уже є у списку' : null;
+  }
+
+  /// Дата у форматі дд.мм.рррр (поле необов'язкове).
+  String? _validateDate(String? value) {
+    if (value == null || value.isEmpty) return null;
+    return Shipment.parseDate(value) == null ? 'Формат дати: дд.мм.рррр' : null;
   }
 
   @override
   Widget build(BuildContext context) {
-    final shipment = widget.shipment;
     final title = widget.isEditing ? 'Редагування посилки' : 'Нова посилка';
+    // Стан збереження з провайдера: індикатор на кнопці та помилка.
+    final isSaving = context.select<ShipmentsProvider, bool>((p) => p.isSaving);
+    final saveError = context.select<ShipmentsProvider, String?>((p) => p.saveError);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(AppSpacing.xLarge),
@@ -99,18 +199,22 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
               child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (saveError != null) ...[
+                  MessageBanner(message: saveError),
+                  const SizedBox(height: 18),
+                ],
                 _twoColumns(
                   AppTextField(
                     label: 'Назва відправлення *',
-                    initialValue: shipment?.title,
+                    controller: _titleController,
                     hint: 'Наприклад, «Книги для навчання»',
                     validator: (value) => Validators.requiredField(value, message: 'Введіть назву відправлення'),
                   ),
                   AppTextField(
                     label: 'Номер ТТН *',
-                    initialValue: shipment?.trackingNumber,
+                    controller: _trackingController,
                     hint: '14 цифр для Нової пошти',
-                    validator: Validators.trackingNumber,
+                    validator: _validateTrackingNumber,
                   ),
                 ),
                 _twoColumns(
@@ -129,18 +233,18 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
                 _twoColumns(
                   AppTextField(
                     label: 'Відправник',
-                    initialValue: shipment?.sender,
+                    controller: _senderController,
                     hint: "Ім'я або назва компанії",
                   ),
                   AppTextField(
                     label: 'Отримувач',
-                    initialValue: shipment?.recipient ?? AuthRepository.instance.currentProfile?.fullName,
+                    controller: _recipientController,
                   ),
                 ),
                 _twoColumns(
                   AppTextField(
                     label: 'Пункт отримання',
-                    initialValue: shipment?.destination,
+                    controller: _destinationController,
                     hint: 'Місто, відділення або поштомат',
                   ),
                   AppDropdown<ShipmentStatus>(
@@ -161,6 +265,7 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
                           hint: 'дд.мм.рррр',
                           readOnly: true,
                           suffixIcon: Icons.calendar_today_outlined,
+                          validator: _validateDate,
                           onTap: () => _pickDate(_sentDateController),
                         ),
                       ),
@@ -172,6 +277,7 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
                           hint: 'дд.мм.рррр',
                           readOnly: true,
                           suffixIcon: Icons.calendar_today_outlined,
+                          validator: _validateDate,
                           onTap: () => _pickDate(_expectedDateController),
                         ),
                       ),
@@ -179,15 +285,20 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
                   ),
                   AppTextField(
                     label: 'Вартість доставки, грн',
-                    initialValue: shipment?.cost,
+                    controller: _costController,
                     hint: '0',
                     keyboardType: TextInputType.number,
+                    validator: (value) {
+                      final text = value?.trim() ?? '';
+                      if (text.isEmpty) return null;
+                      return double.tryParse(text.replaceAll(',', '.')) == null ? 'Введіть число' : null;
+                    },
                   ),
                 ),
                 _twoColumns(
                   AppTextField(
                     label: 'Примітка',
-                    initialValue: shipment?.note,
+                    controller: _noteController,
                     hint: 'Додаткова інформація…',
                     maxLines: 4,
                   ),
@@ -203,11 +314,12 @@ class _ShipmentFormScreenState extends State<ShipmentFormScreen> {
                     AppButton(
                       label: 'Скасувати',
                       variant: AppButtonVariant.secondary,
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: isSaving ? null : () => Navigator.of(context).pop(),
                     ),
                     const SizedBox(width: 12),
                     AppButton(
                       label: widget.isEditing ? 'Зберегти зміни' : 'Зберегти',
+                      isLoading: isSaving,
                       onPressed: _save,
                     ),
                   ],

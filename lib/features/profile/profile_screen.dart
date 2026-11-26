@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../app/app_routes.dart';
 import '../../core/data/mock_data.dart';
@@ -13,11 +14,10 @@ import '../../core/widgets/message_banner.dart';
 import '../../core/widgets/page_header.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../../core/widgets/user_builder.dart';
-import '../../data/repositories/auth_exception.dart';
-import '../../data/repositories/auth_repository.dart';
-import '../../data/services/analytics_service.dart';
 import '../../data/services/crash_reporting_service.dart';
 import '../../models/user_profile.dart';
+import '../../state/auth_provider.dart';
+import '../../state/profile_settings_provider.dart';
 import 'change_password_dialog.dart';
 import 'photo_picker_dialog.dart';
 
@@ -88,8 +88,6 @@ class _AvatarCard extends StatefulWidget {
 }
 
 class _AvatarCardState extends State<_AvatarCard> {
-  bool _isLoading = false;
-
   Future<void> _changePhoto() async {
     final url = await showDialog<String>(
       context: context,
@@ -97,16 +95,10 @@ class _AvatarCardState extends State<_AvatarCard> {
     );
     if (url == null || !mounted) return;
 
-    setState(() => _isLoading = true);
-    try {
-      await AuthRepository.instance.updatePhotoUrl(url);
-      AnalyticsService.instance.logProfilePhotoChanged();
-      if (mounted) _showSnackBar(context, 'Фото профілю оновлено');
-    } on AuthException catch (e) {
-      if (mounted) _showSnackBar(context, e.message);
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
+    final auth = context.read<AuthProvider>();
+    final success = await auth.updatePhoto(url);
+    if (!mounted) return;
+    _showSnackBar(context, success ? 'Фото профілю оновлено' : auth.errorFor(AuthAction.updatePhoto)!);
   }
 
   @override
@@ -144,7 +136,8 @@ class _AvatarCardState extends State<_AvatarCard> {
             label: 'Змінити фото',
             icon: Icons.image_outlined,
             variant: AppButtonVariant.secondary,
-            isLoading: _isLoading,
+            // context.select — перебудова лише при зміні цього значення.
+            isLoading: context.select<AuthProvider, bool>((auth) => auth.isBusyWith(AuthAction.updatePhoto)),
             onPressed: _changePhoto,
           ),
           const SizedBox(height: AppSpacing.small),
@@ -169,41 +162,62 @@ class _PersonalDataCard extends StatefulWidget {
 class _PersonalDataCardState extends State<_PersonalDataCard> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
+  late final TextEditingController _phoneController;
+  late String _language;
 
-  bool _isLoading = false;
+  bool _isSaving = false;
   String? _errorMessage;
   String? _successMessage;
 
   @override
   void initState() {
     super.initState();
+    // Початкові значення: ім'я — з Firebase, телефон і мова — з локального сховища.
+    final settings = context.read<ProfileSettingsProvider>();
     _nameController = TextEditingController(text: widget.user.fullName);
+    _phoneController = TextEditingController(text: settings.phone);
+    _language = settings.language;
   }
 
   @override
   void dispose() {
     _nameController.dispose();
+    _phoneController.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
-    if (_isLoading) return;
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
 
+    final auth = context.read<AuthProvider>();
+    final settings = context.read<ProfileSettingsProvider>();
+
     setState(() {
-      _isLoading = true;
+      _isSaving = true;
       _errorMessage = null;
       _successMessage = null;
     });
 
-    try {
-      await AuthRepository.instance.updateDisplayName(_nameController.text);
-      if (mounted) setState(() => _successMessage = 'Зміни збережено');
-    } on AuthException catch (e) {
-      if (mounted) setState(() => _errorMessage = e.message);
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+    // Ім'я зберігається у Firebase Authentication, лише якщо змінилося.
+    var success = true;
+    if (_nameController.text.trim() != widget.user.fullName) {
+      success = await auth.updateName(_nameController.text);
     }
+    // Телефон і мова — локально на пристрої (SharedPreferences).
+    if (success) {
+      await settings.save(phone: _phoneController.text, language: _language);
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _isSaving = false;
+      if (success) {
+        _successMessage = 'Зміни збережено';
+      } else {
+        _errorMessage = auth.errorFor(AuthAction.updateName);
+      }
+    });
   }
 
   @override
@@ -226,7 +240,7 @@ class _PersonalDataCardState extends State<_PersonalDataCard> {
             AppTextField(
               label: "Ім'я та прізвище",
               controller: _nameController,
-              enabled: !_isLoading,
+              enabled: !_isSaving,
               validator: Validators.name,
             ),
             const SizedBox(height: 14),
@@ -240,21 +254,25 @@ class _PersonalDataCardState extends State<_PersonalDataCard> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Expanded(
+                Expanded(
                   child: AppTextField(
                     label: 'Телефон',
-                    initialValue: MockData.stubPhone,
-                    helperText: 'Заглушка: збереження — у наступних ЛР',
+                    hint: '+380 67 123 45 67',
+                    controller: _phoneController,
+                    keyboardType: TextInputType.phone,
+                    enabled: !_isSaving,
+                    validator: Validators.phone,
+                    helperText: 'Зберігається на цьому пристрої',
                   ),
                 ),
                 const SizedBox(width: AppSpacing.medium),
                 Expanded(
                   child: AppDropdown<String>(
                     label: 'Мова інтерфейсу',
-                    value: MockData.stubLanguage,
+                    value: _language,
                     items: MockData.languages,
                     itemLabel: (language) => language,
-                    onChanged: (_) {},
+                    onChanged: (value) => setState(() => _language = value ?? _language),
                   ),
                 ),
               ],
@@ -262,7 +280,7 @@ class _PersonalDataCardState extends State<_PersonalDataCard> {
             const SizedBox(height: AppSpacing.large),
             Align(
               alignment: Alignment.centerRight,
-              child: AppButton(label: 'Зберегти зміни', isLoading: _isLoading, onPressed: _save),
+              child: AppButton(label: 'Зберегти зміни', isLoading: _isSaving, onPressed: _save),
             ),
           ],
         ),
@@ -281,8 +299,6 @@ class _SecurityCard extends StatefulWidget {
 }
 
 class _SecurityCardState extends State<_SecurityCard> {
-  bool _isSigningOut = false;
-
   Future<void> _openChangePassword() async {
     final changed = await showDialog<bool>(
       context: context,
@@ -292,22 +308,17 @@ class _SecurityCardState extends State<_SecurityCard> {
   }
 
   Future<void> _logout() async {
-    setState(() => _isSigningOut = true);
-    try {
-      AppRoutes.backToRoot(context);
-      // Після виходу AuthGate автоматично покаже екран входу.
-      await AuthRepository.instance.signOut();
-    } on AuthException catch (e) {
-      if (mounted) {
-        setState(() => _isSigningOut = false);
-        _showSnackBar(context, e.message);
-      }
-    }
+    final auth = context.read<AuthProvider>();
+    AppRoutes.backToRoot(context);
+    // Після виходу AuthGate автоматично покаже екран входу.
+    final success = await auth.signOut();
+    if (!success && mounted) _showSnackBar(context, auth.errorFor(AuthAction.signOut)!);
   }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final isSigningOut = context.select<AuthProvider, bool>((auth) => auth.isBusyWith(AuthAction.signOut));
 
     return AppCard(
       title: 'Безпека',
@@ -338,7 +349,7 @@ class _SecurityCardState extends State<_SecurityCard> {
           const Divider(height: 1),
           const SizedBox(height: AppSpacing.small),
           TextButton.icon(
-            onPressed: _isSigningOut ? null : _logout,
+            onPressed: isSigningOut ? null : _logout,
             style: TextButton.styleFrom(foregroundColor: AppColors.danger),
             icon: const Icon(Icons.logout, size: 18),
             label: const Text('Вийти з акаунта', style: TextStyle(fontWeight: FontWeight.w600)),
