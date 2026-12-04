@@ -1,0 +1,5 @@
+{
+  "APP_ENV": "production",
+  "APP_NAME": "Поштовий трекер",
+  "ENABLE_LOGGING": false
+}

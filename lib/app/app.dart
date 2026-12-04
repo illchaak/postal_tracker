@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/config/app_config.dart';
 import '../core/config/supabase_config.dart';
 import '../core/theme/app_theme.dart';
 import '../data/repositories/auth_repository.dart';
@@ -66,7 +67,7 @@ class PostalTrackerApp extends StatelessWidget {
         ),
       ],
       child: MaterialApp(
-        title: 'Поштовий трекер',
+        title: AppConfig.appName,
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
         // Українська мова для системних елементів (календар, підказки).
@@ -81,6 +82,15 @@ class PostalTrackerApp extends StatelessWidget {
         navigatorObservers: [AnalyticsService.instance.observer],
         initialRoute: AppRoutes.root,
         routes: AppRoutes.routes,
+        // У dev-збірці у кутку показується позначка DEV.
+        builder: (context, child) => AppConfig.isDev
+            ? Banner(
+                message: 'DEV',
+                location: BannerLocation.topEnd,
+                color: Colors.orange,
+                child: child,
+              )
+            : child!,
       ),
     );
   }

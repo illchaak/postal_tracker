@@ -1,0 +1,53 @@
+name: CI/CD macOS
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Конфігурація середовища'
+        type: choice
+        options: [dev, prod]
+        default: dev
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    env:
+      # workflow_dispatch -> обране вручну; push у main -> prod; решта -> dev
+      APP_CONFIG: ${{ github.event.inputs.environment || (github.ref == 'refs/heads/main' && 'prod' || 'dev') }}
+    steps:
+      - name: Отримання коду
+        uses: actions/checkout@v4
+
+      - name: Встановлення Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Встановлення залежностей
+        run: flutter pub get
+
+      - name: Статичний аналіз
+        run: flutter analyze --no-fatal-infos
+
+      - name: Модульні тести
+        run: flutter test
+
+      - name: Збирання macOS (${{ env.APP_CONFIG }})
+        run: flutter build macos --release --dart-define-from-file=config/${{ env.APP_CONFIG }}.json
+
+      - name: Пакування артефакту
+        run: |
+          cd build/macos/Build/Products/Release
+          ditto -c -k --keepParent postal_tracker.app "$GITHUB_WORKSPACE/postal_tracker-macos-${{ env.APP_CONFIG }}.zip"
+
+      - name: Збереження артефакту
+        uses: actions/upload-artifact@v4
+        with:
+          name: postal_tracker-macos-${{ env.APP_CONFIG }}
+          path: postal_tracker-macos-${{ env.APP_CONFIG }}.zip
