@@ -19,7 +19,7 @@ Future<void> main() async {
   CrashReportingService.instance.setupErrorHandlers();
 
   // Підключення до Supabase (хмарне сховище файлів — Supabase Storage).
-  await Supabase.initialize(url: SupabaseConfig.url, anonKey: SupabaseConfig.anonKey);
+  await Supabase.initialize(url: SupabaseConfig.url, publishableKey: SupabaseConfig.anonKey);
 
   // Локальне сховище налаштувань (SharedPreferences).
   final storage = await SettingsStorage.create();

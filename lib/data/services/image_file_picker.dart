@@ -24,19 +24,20 @@ class ImageFilePicker {
   };
 
   /// Повертає null, якщо користувач закрив вікно без вибору.
+  /// (file_picker v12+: pickFile() повертає один PlatformFile або null,
+  /// а вміст файлу читається методом readAsBytes()).
   Future<PickedImage?> pickImage() async {
-    final result = await FilePicker.platform.pickFiles(
+    final file = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: _contentTypes.keys.toList(),
-      withData: true, // одразу прочитати файл у пам'ять (bytes)
     );
-    final file = result?.files.singleOrNull;
-    final bytes = file?.bytes;
-    if (file == null || bytes == null) return null;
+    if (file == null) return null;
 
-    final extension = (file.extension ?? 'jpg').toLowerCase();
+    final bytes = await file.readAsBytes();
+    final name = file.name;
+    final extension = name.contains('.') ? name.split('.').last.toLowerCase() : 'jpg';
     return PickedImage(
-      name: file.name,
+      name: name,
       bytes: bytes,
       contentType: _contentTypes[extension] ?? 'image/jpeg',
     );

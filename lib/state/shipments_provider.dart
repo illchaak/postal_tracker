@@ -30,7 +30,9 @@ enum ShipmentSort {
 /// Список приходить потоком (snapshots), тому зміни з'являються на всіх
 /// екранах автоматично — навіть якщо їх зроблено на іншому пристрої.
 class ShipmentsProvider extends ChangeNotifier {
-  ShipmentsProvider(this._repository, this._storage, {FileStorageRepository? files}) : _files = files {
+  ShipmentsProvider(this._repository, this._storage, {FileStorageRepository? files})
+      // ignore: prefer_initializing_formals
+      : _files = files {
     // Вибраний вигляд і сортування зберігаються між запусками застосунку.
     _sort = ShipmentSort.values.asNameMap()[_storage.readSort()] ?? ShipmentSort.expectedDate;
     _isGridView = _storage.readGridView();
@@ -156,7 +158,8 @@ class ShipmentsProvider extends ChangeNotifier {
         _status = LoadStatus.loaded;
         notifyListeners();
       },
-      onError: (Object _) {
+      onError: (Object error) {
+        debugPrint('Firestore: помилка завантаження посилок: $error');
         _status = LoadStatus.failure;
         _loadError = 'Не вдалося завантажити посилки. Перевірте інтернет і спробуйте ще раз.';
         notifyListeners();

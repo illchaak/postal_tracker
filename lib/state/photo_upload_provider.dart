@@ -17,7 +17,7 @@ class PhotoUploadProvider extends ChangeNotifier {
     required this.userId,
     required this.folder,
     ImageFilePicker picker = const ImageFilePicker(),
-  }) : _picker = picker;
+  }) : _picker = picker; // ignore: prefer_initializing_formals
 
   /// Максимальний розмір файлу — 5 МБ (як у налаштуваннях бакета).
   static const int maxBytes = 5 * 1024 * 1024;
