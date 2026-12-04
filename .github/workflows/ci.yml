@@ -38,7 +38,17 @@ jobs:
       - name: Модульні тести
         run: flutter test
 
-      - name: Збирання macOS (${{ env.APP_CONFIG }})
+      # У CI немає сертифіката й профілю Apple, тому лише на раннері
+      # (файл у репозиторії не змінюється) вмикається ad-hoc підпис.
+      - name: Вимкнення підпису Apple для CI
+        run: |
+          sed -i '' \
+            -e 's/CODE_SIGN_STYLE = Automatic;/CODE_SIGN_STYLE = Manual;/' \
+            -e 's/CODE_SIGN_IDENTITY = "Apple Development";/CODE_SIGN_IDENTITY = "-";/' \
+            -e 's/DEVELOPMENT_TEAM = [A-Z0-9]*;/DEVELOPMENT_TEAM = "";/' \
+            macos/Runner.xcodeproj/project.pbxproj
+
+      - name: Збирання macOS
         run: flutter build macos --release --dart-define-from-file=config/${{ env.APP_CONFIG }}.json
 
       - name: Пакування артефакту
